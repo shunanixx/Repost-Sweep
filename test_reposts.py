@@ -44,9 +44,24 @@ class Test(unittest.TestCase):
             app.batch(501, step, print)
         self.assertEqual(step.call_count, 500)
 
-    def test_interval(self):
-        self.assertEqual(app.delay(10, 13), 2)
-        self.assertEqual(app.delay(10, 16), 0)
+    def test_ready_without_timer(self):
+        with (
+            unittest.mock.patch.object(
+                app, "screen", return_value=menu("Delete repost")
+            ),
+            unittest.mock.patch.object(app.time, "sleep") as wait,
+        ):
+            self.assertEqual(app.ready(app.delete_point), (72, 1298))
+            wait.assert_not_called()
+
+    def test_transition(self):
+        with (
+            unittest.mock.patch.object(app, "reader", True),
+            unittest.mock.patch.object(
+                app, "screen", side_effect=[menu(), menu("Delete repost")]
+            ),
+        ):
+            self.assertEqual(app.ready(app.delete_point), (72, 1298))
 
     def test_once(self):
         tap = Mock()
@@ -82,8 +97,9 @@ class Test(unittest.TestCase):
 
     def test_check_only(self):
         with (
-            unittest.mock.patch("sys.argv", ["reposts.py", "--check"]),
+            unittest.mock.patch("sys.argv", ["reposts.py", "--check", "--standard"]),
             unittest.mock.patch.object(app, "preflight"),
+            unittest.mock.patch.object(app.fcntl, "flock"),
             unittest.mock.patch.object(app, "start"),
             unittest.mock.patch.object(
                 app, "share", return_value=menu("Delete repost")

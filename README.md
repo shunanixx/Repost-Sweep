@@ -60,7 +60,19 @@ Keep the phone unlocked and leave TikTok in the foreground. Press **Ctrl+C** to 
 2. **Find the action.** It reads the Share button's bounds, opens the menu and looks for both **Send to** and **Copy link**. It requires a single matching button labeled **Delete repost**. A plain **Repost** button stops the run.
 3. **Tap and move on.** ADB sends a tap, then swipes up for the next video. The script checks foreground focus before each input. It does not reopen the menu to verify success.
 
-The target interval is **five seconds** between attempts, including navigation. Reading the UI can take longer. At five seconds per attempt, 500 taps take about 42 minutes plus startup time. The script stops on unexpected menus, missing controls or ADB errors.
+The next attempt starts as soon as the controls are ready. A four-tap Moto G05 trial measured 1.8–2.3 seconds between taps. Longer batches, network latency and different devices may change the pace. The script stops if controls stay unavailable.
+
+### Fast reader
+
+The script copies the included `reader.dex` to a temporary file in `/data/local/tmp`, runs it with Android’s `app_process` over ADB and removes it on normal exit. This helper reads accessibility labels and bounds through Android UI Automation. It opens no network port. If the helper is missing or you specify `--standard`, the script uses slower built-in UI Automator dumps. Use the full repository for fast mode.
+
+To rebuild from `Reader.java` with JDK 21 and Android SDK Build Tools on PATH, run
+
+```bash
+javac --release 8 Reader.java
+d8 --min-api 26 Reader.class
+mv classes.dex reader.dex
+```
 
 ### Privacy
 
@@ -74,7 +86,7 @@ The script reads UI labels and positions in memory. It takes no screenshots, wri
 | Phone layout | Motorola Moto G05, 720 × 1604, portrait |
 | App | English TikTok, package `com.zhiliaoapp.musically` |
 
-This is a layout-specific tool. Even at the same resolution, a TikTok update, different display scaling or a different language may change the controls. The original layout was exercised on a Moto G05. The screenshot-free release has automated tests only. See [verification notes](docs/verification.md).
+This is a layout-specific tool. Even at the same resolution, a TikTok update, different display scaling or a different language may change the controls. The original layout was exercised on a Moto G05. The fast reader was tested in short runs on this phone. See [verification notes](docs/verification.md).
 
 ## Troubleshooting
 

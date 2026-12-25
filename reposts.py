@@ -2,10 +2,14 @@
 import argparse
 import fcntl
 import re
+import secrets
+import select
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from pathlib import Path
 
 PKG = "com.zhiliaoapp.musically"
 adb = "adb"
@@ -31,7 +35,60 @@ def check(ok, why):
         raise RuntimeError(why)
 
 
-def screen():
+reader = None
+
+
+@contextmanager
+def session():
+    global reader
+    dex = Path(__file__).with_name("reader.dex")
+    if not dex.exists():
+        yield
+        return
+    remote = "/data/local/tmp/sweep_" + secrets.token_hex(8) + ".dex"
+    try:
+        run("push", dex, remote)
+        run("shell", "chmod", "400", remote)
+        with subprocess.Popen(
+            [
+                adb,
+                "-d",
+                "shell",
+                "-T",
+                "CLASSPATH=" + remote,
+                "app_process",
+                "/",
+                "Reader",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as proc:
+            reader = proc
+            try:
+                yield
+            finally:
+                reader = None
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+    finally:
+        run("shell", "rm", "-f", remote)
+
+
+def screen(video=False):
+    if reader:
+        reader.stdin.write(b"video\n" if video else b"read\n")
+        reader.stdin.flush()
+        check(select.select([reader.stdout], [], [], 5)[0], "Reader timeout")
+        raw = reader.stdout.readline()
+        check(
+            raw.startswith(b"<hierarchy>"),
+            "Reader stopped. Check TikTok or use --standard.",
+        )
+        return ET.fromstring(raw)
+
     time.sleep(0.25)
     xml = run("exec-out", "uiautomator", "dump", "/dev/tty")
     check("</hierarchy>" in xml, "Android did not return a UI tree")
@@ -45,7 +102,11 @@ def screen():
 
 
 def command(*args):
-    focus = run("shell", "dumpsys", "window")
+    focus = run("shell", "dumpsys", "window", "displays")
+    check(
+        "mRotation=0 mDeferredRotationPauseCount" in focus,
+        "Keep the device in portrait mode",
+    )
     check(
         any(
             "mCurrentFocus=" in line and " " + PKG + "/" in line
@@ -103,8 +164,23 @@ def action(root, want):
     return center(button)
 
 
-def share():
-    root = screen()
+def ready(find):
+    end = time.monotonic() + 3
+    while True:
+        root = screen(find is video_point)
+        try:
+            return find(root)
+        except RuntimeError:
+            if not reader or time.monotonic() >= end:
+                raise
+            time.sleep(0.06)
+
+
+def delete_point(root):
+    return action(root, "Delete repost")
+
+
+def video_point(root):
     button = one(
         [
             n
@@ -115,12 +191,17 @@ def share():
     )
     x, y = center(button)
     check(x > 580, "Unexpected Share position")
-    tap(x, y)
-    return screen()
+    return x, y
 
 
-def delay(last, now):
-    return max(0, last + 5 - now)
+def share():
+    tap(*ready(video_point))
+
+    def menu(root):
+        delete_point(root)
+        return root
+
+    return ready(menu)
 
 
 def remove(root, press):
@@ -128,7 +209,8 @@ def remove(root, press):
 
 
 def next_menu():
-    command("swipe", 350, 1150, 350, 350, 240)
+    command("swipe", 350, 1150, 350, 350, 170)
+    time.sleep(0.15)
     return share()
 
 
@@ -141,7 +223,10 @@ def batch(limit, step, report):
 
 
 def start():
-    root = screen()
+    tap(*ready(tile_point))
+
+
+def tile_point(root):
     selected = {label(n) for n in root.iter("node") if n.get("selected") == "true"}
     check({"Profile", "Reposted videos"} <= selected, "Open Profile → Reposted videos")
     tiles = [
@@ -154,7 +239,7 @@ def start():
         and bounds(n)[2] == 239
     ]
     check(tiles, "No complete video row found")
-    tap(*center(tiles[0]))
+    return center(tiles[0])
 
 
 def main():
@@ -167,6 +252,9 @@ def main():
     p.add_argument(
         "--check", action="store_true", help="inspect the first menu without deleting"
     )
+    p.add_argument(
+        "--standard", action="store_true", help="use built-in UI Automator only"
+    )
     args = p.parse_args()
     with open(__file__, "rb") as lock:
         execute(args, lock)
@@ -176,6 +264,14 @@ def execute(args, lock):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     check(1 <= args.limit <= 500, "Limit must be between 1 and 500")
     preflight()
+    if args.standard:
+        process(args)
+    else:
+        with session():
+            process(args)
+
+
+def process(args):
     start()
     if args.check:
         action(share(), "Delete repost")
@@ -189,13 +285,12 @@ def execute(args, lock):
     def step():
         nonlocal last
         menu = share() if last is None else next_menu()
-        if last is not None:
-            time.sleep(delay(last, time.monotonic()))
         now = time.monotonic()
         remove(menu, tap)
         if last is not None:
             print(f"Interval {now - last:.1f} s", end="  ")
         last = now
+        time.sleep(0.18)
 
     batch(args.limit, step, lambda i: print(f"Taps {i}/{args.limit}", flush=True))
     time.sleep(0.7)
