@@ -38,11 +38,11 @@ Look for one row ending in `device`. Open TikTok in English, go to **Profile →
 python3 reposts.py --check
 ```
 
-This opens a video and its Share menu, looks for **Delete repost**, then backs out on success. It sends no removal tap. Expect the message `Found Delete repost. No deletion requested.`
+This inspects the current video or opens one from the grid. It reports whether the repost is active. It sends no removal tap. Expect the message `Found Delete repost. No deletion requested.`
 
 ### 4. Choose a batch
 
-Return to the repost grid before each run. Pick **one** command.
+Start from the repost grid, an open video or its Share menu. When starting inside a video, make sure you opened it from your own reposts. The player does not identify the source feed. Pick **one** command.
 
 | Command | Action |
 | --- | --- |
@@ -57,8 +57,8 @@ Keep the phone unlocked and leave TikTok in the foreground. Press **Ctrl+C** to 
 ![Open a video, locate Share, match Delete repost, then swipe to the next video](assets/flow.svg)
 
 1. **Read the grid.** Android UI Automator returns the interface as XML. The script checks the selected profile and repost tabs, then opens a visible tile.
-2. **Find the action.** It reads the Share button's bounds, opens the menu and looks for both **Send to** and **Copy link**. It requires a single matching button labeled **Delete repost**. A plain **Repost** button stops the run.
-3. **Tap and move on.** ADB sends a tap, then swipes up for the next video. The script checks foreground focus before each input. It does not reopen the menu to verify success.
+2. **Find the action.** It reads the Share button's bounds, opens the menu and looks for both **Send to** and **Copy link**. It requires a single matching button labeled **Delete repost**. If the menu shows **Repost**, the script closes it and advances without tapping that button. After three consecutive swipes without an active repost, the run stops.
+3. **Tap and move on.** ADB sends a tap, then swipes up for the next video. The script checks foreground focus before each input. It waits for the player before swiping. If Share fails to open, it retries once after locating the player again. It does not reopen the menu to verify success.
 
 The next attempt starts as soon as the controls are ready. A four-tap Moto G05 trial measured 1.8–2.3 seconds between taps. Longer batches, network latency and different devices may change the pace. The script stops if controls stay unavailable.
 

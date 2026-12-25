@@ -8,3 +8,5 @@ No hardware run of this release or 500-action trial. The five-second target is u
 v2 T4. Test pacing and transient UI states first, then measure on Moto G05. Preserve the standard ADB path for unsupported devices.
 
 T4. Initial tests failed without readiness polling. Moto G05 trial 1 measured 3.1, 3.0 and 3.2 seconds. Targeted Share lookup measured 2.3, 1.9 and 1.8 seconds. Tap timings only. No full batch or server verification.
+
+Resume fix. Moto G05 started in an open video. Suppressing one swipe reproduced the inactive repost state. Recovery advanced and sent one removal tap. No server verification or long batch.

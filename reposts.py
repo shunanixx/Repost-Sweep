@@ -164,14 +164,14 @@ def action(root, want):
     return center(button)
 
 
-def ready(find):
-    end = time.monotonic() + 3
+def ready(find, timeout=8):
+    end = time.monotonic() + timeout
     while True:
         root = screen(find is video_point)
         try:
             return find(root)
         except RuntimeError:
-            if not reader or time.monotonic() >= end:
+            if time.monotonic() >= end:
                 raise
             time.sleep(0.06)
 
@@ -180,7 +180,18 @@ def delete_point(root):
     return action(root, "Delete repost")
 
 
+def menu_state(root):
+    labels = {label(n) for n in root.iter("node")}
+    want = "Delete repost" if "Delete repost" in labels else "Repost"
+    action(root, want)
+    return "delete" if want == "Delete repost" else "skip"
+
+
 def video_point(root):
+    check(
+        not any(label(n) in ("Send to", "Copy link") for n in root.iter("node")),
+        "Share menu still open",
+    )
     button = one(
         [
             n
@@ -198,10 +209,18 @@ def share():
     tap(*ready(video_point))
 
     def menu(root):
-        delete_point(root)
+        menu_state(root)
         return root
 
-    return ready(menu)
+    try:
+        return ready(menu, timeout=2)
+    except RuntimeError:
+        # Only retry Share when a fresh full tree still shows the player.
+        def retry_point(root):
+            return video_point(root)
+
+        tap(*ready(retry_point, timeout=2))
+        return ready(menu)
 
 
 def remove(root, press):
@@ -209,9 +228,17 @@ def remove(root, press):
 
 
 def next_menu():
-    command("swipe", 350, 1150, 350, 350, 170)
-    time.sleep(0.15)
-    return share()
+    for attempt in range(3):
+        # Do not swipe while TikTok is still dismissing the share sheet.
+        ready(video_point)
+        command("swipe", 350, 1150, 350, 350, 220)
+        time.sleep(0.32)
+        root = share()
+        if menu_state(root) == "delete":
+            return root
+        command("keyevent", 4)
+        print("Repost already off. Moving on.", flush=True)
+    raise RuntimeError("No active repost after three swipes")
 
 
 def batch(limit, step, report):
@@ -223,7 +250,19 @@ def batch(limit, step, report):
 
 
 def start():
-    tap(*ready(tile_point))
+    def detect(root):
+        labels = {label(n) for n in root.iter("node")}
+        if {"Send to", "Copy link"} <= labels:
+            return menu_state(root), None
+        if any(t.startswith("Share video.") for t in labels):
+            video_point(root)
+            return "video", None
+        return "grid", tile_point(root)
+
+    state, point = ready(detect)
+    if point:
+        tap(*point)
+    return state
 
 
 def tile_point(root):
@@ -272,19 +311,33 @@ def execute(args, lock):
 
 
 def process(args):
-    start()
+    origin = start()
+    if origin in ("skip", "delete"):
+        # Refresh an existing sheet before any destructive tap.
+        command("keyevent", 4)
+        ready(video_point)
+    first = None if origin == "skip" else share()
     if args.check:
-        action(share(), "Delete repost")
-        print("Found Delete repost. No deletion requested.")
-        command("keyevent", 4)
-        time.sleep(0.5)
-        command("keyevent", 4)
+        state = origin if first is None else menu_state(first)
+        print(
+            "Found Delete repost." if state == "delete" else "Repost already off.",
+            "No deletion requested.",
+        )
+        if first is not None:
+            command("keyevent", 4)
+        if origin == "grid":
+            time.sleep(0.5)
+            command("keyevent", 4)
         return
+    if first is None or menu_state(first) == "skip":
+        if first is not None:
+            command("keyevent", 4)
+        first = next_menu()
     last = None
 
     def step():
         nonlocal last
-        menu = share() if last is None else next_menu()
+        menu = first if last is None else next_menu()
         now = time.monotonic()
         remove(menu, tap)
         if last is not None:
@@ -293,8 +346,9 @@ def process(args):
         time.sleep(0.18)
 
     batch(args.limit, step, lambda i: print(f"Taps {i}/{args.limit}", flush=True))
-    time.sleep(0.7)
-    command("keyevent", 4)
+    if origin == "grid":
+        time.sleep(0.7)
+        command("keyevent", 4)
 
 
 if __name__ == "__main__":
